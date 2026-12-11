@@ -1,0 +1,17 @@
+{
+  "name": "appointment-platform",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "backend",
+    "packages/*"
+  ],
+  "scripts": {
+    "build:backend": "npm run build --workspace=backend",
+    "dev:dashboard": "npm run dev --workspace=apps/dashboard",
+    "dev:booking": "npm run dev --workspace=apps/booking",
+    "build:dashboard": "npm run build --workspace=apps/dashboard",
+    "build:booking": "npm run build --workspace=apps/booking"
+  }
+}

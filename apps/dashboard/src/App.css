@@ -1,0 +1,93 @@
+.login-container {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  flex-direction: column;
+}
+.login-logo-container {
+  position: relative;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.login-logo {
+  width: 400px;
+  height: auto;
+  top: 75px;
+  position: absolute;
+}
+.login-form {
+  width: 100%;
+  max-width: 400px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.auth-resend-button {
+  padding: 0 !important;
+  border: 0 !important;
+  background: none !important;
+  color: var(--color-primary) !important;
+  cursor: pointer;
+  font: inherit;
+}
+
+.auth-resend-button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.login-form h1 {
+  margin-bottom: 0;
+}
+
+.login-form p {
+  margin-top: 0;
+  color: #666;
+}
+
+.login-form input {
+  /* Reuse the shared input styling */
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-ink);
+  font: inherit;
+}
+
+.login-form button {
+  padding: 12px;
+  border: none;
+
+  color: white;
+  cursor: pointer;
+  font: inherit;
+  background: var(--gradient-primary);
+  border-radius: var(--radius-control);
+}
+
+.login-form button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.error-message {
+  color: #d32f2f !important;
+}
+.auth-text-link {
+  align-self: center;
+  color: var(--color-primary);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.auth-text-link:hover {
+  text-decoration: underline;
+}
+
+.auth-success {
+  color: var(--color-success) !important;
+}

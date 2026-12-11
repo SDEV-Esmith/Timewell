@@ -1,0 +1,33 @@
+:root {
+  /* Colors */
+  --color-ink: #202330;
+  --color-body: #4a5265;
+  --color-muted: #7b8191;
+  --color-subtle: #969caa;
+  --color-line: #e8ebf1;
+  --color-canvas: #f8f9fb;
+  --color-surface: #ffffff;
+
+  /* Primary */
+  --color-primary: #6260e8;
+  --color-primary-dark: #5753ce;
+  --color-violet: #7860d9;
+
+  /* Status */
+  --color-success: #338166;
+  --color-warning: #a47d2f;
+
+  /* Gradients */
+  --gradient-primary: linear-gradient(100deg, #5c76e8, #7860d9);
+
+  --gradient-selected: linear-gradient(100deg, #eef1ff, #f3edff);
+
+  /* Border Radius */
+  --radius-badge: 5px;
+  --radius-control: 8px;
+  --radius-surface: 12px;
+
+  /* Shadows */
+  --shadow-surface: 0 2px 4px rgba(31, 38, 64, 0.03);
+  --shadow-action: 0 3px 7px rgba(99, 89, 204, 0.18);
+}
