@@ -9,7 +9,7 @@ async function startServer() {
 
     console.log("Connected to PostgreSQL");
 
-    app.listen(PORT, () => {
+    app.listen(Number(PORT), "0.0.0.0", () => {
       console.log(`Timewell API running on port ${PORT}`);
     });
   } catch (error) {

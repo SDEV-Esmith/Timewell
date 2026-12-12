@@ -48,6 +48,11 @@ type WorkInterval = {
   endTime: string;
 };
 
+type EmployeeDaySchedule = {
+  intervals: WorkInterval[];
+  timeOff: string | null;
+};
+
 function dateInTimezone(timezone: string) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: timezone,
@@ -70,23 +75,11 @@ function changeDate(date: string, days: number) {
     .slice(0, 10);
 }
 
-function minutesFromTime(value: string) {
-  const [hours, minutes] = value.split(":").map(Number);
-  return hours * 60 + minutes;
-}
-
-function minutesInTimezone(value: string, timezone: string) {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: timezone,
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(value));
-
-  const get = (type: string) =>
-    Number(parts.find((part) => part.type === type)?.value ?? 0);
-
-  return get("hour") * 60 + get("minute");
+function weekStartDate(date: string) {
+  const [year, month, day] = date.split("-").map(Number);
+  const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+  const daysSinceMonday = (weekday + 6) % 7;
+  return changeDate(date, -daysSinceMonday);
 }
 
 function formatTime(value: string, timezone: string) {
@@ -193,8 +186,8 @@ function Calendar() {
   const [date, setDate] = useState("");
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [workByEmployee, setWorkByEmployee] = useState<
-    Record<string, WorkInterval[]>
+  const [workByEmployeeDate, setWorkByEmployeeDate] = useState<
+    Record<string, EmployeeDaySchedule>
   >({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -218,7 +211,7 @@ function Calendar() {
     if (!activeBusiness) {
       setEmployees([]);
       setAppointments([]);
-      setWorkByEmployee({});
+      setWorkByEmployeeDate({});
       setLoading(false);
       return;
     }
@@ -228,21 +221,26 @@ function Calendar() {
     const businessId = activeBusiness.id;
     let cancelled = false;
 
-    async function loadDay() {
+    async function loadWeek() {
       setLoading(true);
       setError("");
 
       try {
-        const [employeeResults, appointmentResult] = await Promise.all([
+        const dates = Array.from({ length: 7 }, (_, index) =>
+          changeDate(weekStartDate(date), index),
+        );
+        const [employeeResults, appointmentResults] = await Promise.all([
           getEmployees(businessId),
-          apiRequest(`/businesses/${businessId}/appointments?date=${date}`),
+          Promise.all(
+            dates.map((day) =>
+              apiRequest(`/businesses/${businessId}/appointments?date=${day}`),
+            ),
+          ),
         ]);
 
         const activeEmployees = employeeResults.filter(
           (employee) => employee.isActive,
         );
-
-        const dayOfWeek = new Date(`${date}T12:00:00.000Z`).getUTCDay();
 
         const scheduleResults = await Promise.all(
           activeEmployees.map(async (employee) => {
@@ -251,61 +249,72 @@ function Calendar() {
               getEmployeeAvailabilityExceptions(businessId, employee.id),
             ]);
 
-            const dateExceptions = exceptions.filter(
-              (exception: AvailabilityException) =>
-                exception.date.slice(0, 10) === date,
-            );
+            const daySchedules = dates.map((day) => {
+              const dayOfWeek = new Date(`${day}T12:00:00.000Z`).getUTCDay();
+              const dateExceptions = exceptions.filter(
+                (exception: AvailabilityException) =>
+                  exception.date.slice(0, 10) === day,
+              );
+              const closedException = dateExceptions.find(
+                (exception) => exception.type === "CLOSED",
+              );
+              const customHours = dateExceptions
+                .filter(
+                  (exception) =>
+                    exception.type === "CUSTOM_HOURS" &&
+                    exception.startTime &&
+                    exception.endTime,
+                )
+                .map((exception) => ({
+                  startTime: exception.startTime!,
+                  endTime: exception.endTime!,
+                }));
+              const intervals: WorkInterval[] = closedException
+                ? []
+                : customHours.length > 0
+                  ? customHours
+                  : weeklyHours
+                      .filter(
+                        (interval: EmployeeAvailability) =>
+                          interval.dayOfWeek === dayOfWeek,
+                      )
+                      .map((interval) => ({
+                        startTime: interval.startTime,
+                        endTime: interval.endTime,
+                      }));
+              return [
+                `${employee.id}:${day}`,
+                {
+                  intervals,
+                  timeOff: closedException
+                    ? closedException.reason || "Time off"
+                    : null,
+                },
+              ] as const;
+            });
 
-            const closed = dateExceptions.some(
-              (exception) => exception.type === "CLOSED",
-            );
-
-            const customHours = dateExceptions
-              .filter(
-                (exception) =>
-                  exception.type === "CUSTOM_HOURS" &&
-                  exception.startTime &&
-                  exception.endTime,
-              )
-              .map((exception) => ({
-                startTime: exception.startTime!,
-                endTime: exception.endTime!,
-              }));
-
-            const intervals: WorkInterval[] = closed
-              ? []
-              : customHours.length > 0
-                ? customHours
-                : weeklyHours
-                    .filter(
-                      (interval: EmployeeAvailability) =>
-                        interval.dayOfWeek === dayOfWeek,
-                    )
-                    .map((interval) => ({
-                      startTime: interval.startTime,
-                      endTime: interval.endTime,
-                    }));
-
-            return [employee.id, intervals] as const;
+            return daySchedules;
           }),
         );
 
         if (!cancelled) {
           setEmployees(activeEmployees);
-          setWorkByEmployee(Object.fromEntries(scheduleResults));
+          setWorkByEmployeeDate(Object.fromEntries(scheduleResults.flat()));
           setAppointments(
-            (appointmentResult.data as Appointment[]).filter(
-              (appointment) =>
-                appointment.status === "PENDING" ||
-                appointment.status === "CONFIRMED" ||
-                appointment.status === "CHECKED_IN",
-            ),
+            appointmentResults
+              .flatMap((result) => result.data as Appointment[])
+              .filter(
+                (appointment) =>
+                  appointment.status === "PENDING" ||
+                  appointment.status === "CONFIRMED" ||
+                  appointment.status === "CHECKED_IN",
+              ),
           );
         }
       } catch (err) {
         if (!cancelled) {
           setError(
-            err instanceof Error ? err.message : "Could not load this day.",
+            err instanceof Error ? err.message : "Could not load this week.",
           );
         }
       } finally {
@@ -313,7 +322,7 @@ function Calendar() {
       }
     }
 
-    void loadDay();
+    void loadWeek();
 
     return () => {
       cancelled = true;
@@ -441,49 +450,21 @@ function Calendar() {
     return <p>Select a business to view its calendar.</p>;
   }
 
-  const scheduleAppointments = appointments.filter(
-    (appointment) => appointment.employeeId !== null,
+  const weekDates = Array.from({ length: 7 }, (_, index) =>
+    changeDate(weekStartDate(date), index),
   );
-
-  const timeValues = [
-    ...employees.flatMap((employee) =>
-      (workByEmployee[employee.id] ?? []).flatMap((interval) => [
-        minutesFromTime(interval.startTime),
-        minutesFromTime(interval.endTime),
-      ]),
-    ),
-    ...scheduleAppointments.flatMap((appointment) => [
-      minutesInTimezone(appointment.startAt, activeBusiness.timezone),
-      minutesInTimezone(appointment.endAt, activeBusiness.timezone),
-    ]),
-  ];
-
-  const gridStart =
-    timeValues.length > 0
-      ? Math.floor(Math.min(...timeValues) / 60) * 60
-      : 8 * 60;
-
-  const gridEnd =
-    timeValues.length > 0
-      ? Math.ceil(Math.max(...timeValues) / 60) * 60
-      : 18 * 60;
-
-  const safeGridEnd = gridEnd > gridStart ? gridEnd : gridStart + 60;
-  const pixelsPerMinute = 1.2;
-  const gridHeight = (safeGridEnd - gridStart) * pixelsPerMinute;
-
-  const hourMarks: number[] = [];
-  for (let minute = gridStart; minute <= safeGridEnd; minute += 60) {
-    hourMarks.push(minute);
-  }
-
-  const dateLabel = new Intl.DateTimeFormat(undefined, {
-    weekday: "long",
-    month: "long",
+  const weekLabel = `${new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(
+    new Date(`${weekDates[0]}T00:00:00.000Z`),
+  )} – ${new Intl.DateTimeFormat(undefined, {
+    month: "short",
     day: "numeric",
     year: "numeric",
     timeZone: "UTC",
-  }).format(new Date(`${date}T00:00:00.000Z`));
+  }).format(new Date(`${weekDates[6]}T00:00:00.000Z`))}`;
 
   return (
     <main className="calendar-page">
@@ -491,7 +472,7 @@ function Calendar() {
         <div>
           <h1>Calendar</h1>
           <p>
-            {dateLabel} · {activeBusiness.name}
+            {weekLabel} · {activeBusiness.name}
           </p>
         </div>
 
@@ -499,7 +480,7 @@ function Calendar() {
           <button
             style={{ fontWeight: 400 }}
             type="button"
-            onClick={() => setDate(changeDate(date, -1))}
+            onClick={() => setDate(changeDate(weekStartDate(date), -7))}
           >
             Previous
           </button>
@@ -512,7 +493,7 @@ function Calendar() {
           <button
             style={{ fontWeight: 400 }}
             type="button"
-            onClick={() => setDate(changeDate(date, 1))}
+            onClick={() => setDate(changeDate(weekStartDate(date), 7))}
           >
             Next
           </button>
@@ -538,146 +519,159 @@ function Calendar() {
         <span>
           <i className="legend-pending" /> Appointment request
         </span>
+        <span>
+          <i className="legend-working" /> Employee working
+        </span>
       </div>
 
       <div className="calendar-scroll">
         <div
-          className="calendar-grid"
-          style={{
-            gridTemplateColumns: `76px repeat(${Math.max(employees.length, 1)}, minmax(220px, 1fr))`,
-          }}
+          className="calendar-week-grid"
+          style={{ gridTemplateColumns: "210px repeat(7, minmax(175px, 1fr))" }}
         >
-          <div className="calendar-corner" />
-          {employees.length === 0 ? (
-            <div className="calendar-employee-heading">No active employees</div>
-          ) : (
-            employees.map((employee) => (
-              <div className="calendar-employee-heading" key={employee.id}>
-                {employee.firstName} {employee.lastName}
-              </div>
-            ))
-          )}
-
-          {employees.map((employee) => (
-            <div className="calendar-employee-heading" key={employee.id}>
-              {employee.firstName} {employee.lastName}
+          <div className="calendar-week-corner">Employee</div>
+          {weekDates.map((day) => (
+            <div className="calendar-week-day-heading" key={day}>
+              <strong>
+                {new Intl.DateTimeFormat(undefined, {
+                  weekday: "short",
+                  timeZone: "UTC",
+                }).format(new Date(`${day}T12:00:00.000Z`))}
+              </strong>
+              <span>
+                {new Intl.DateTimeFormat(undefined, {
+                  day: "numeric",
+                  timeZone: "UTC",
+                }).format(new Date(`${day}T12:00:00.000Z`))}
+              </span>
             </div>
           ))}
 
-          <div className="calendar-time-axis" style={{ height: gridHeight }}>
-            {hourMarks.map((minute) => (
+          {employees.length === 0 ? (
+            <>
+              <div className="calendar-employee-cell">No active employees</div>
               <div
-                className="calendar-time-label"
-                key={minute}
-                style={{
-                  top: (minute - gridStart) * pixelsPerMinute,
-                }}
+                className="calendar-empty-week"
+                style={{ gridColumn: "span 7" }}
               >
-                {`${String(Math.floor(minute / 60)).padStart(2, "0")}:00`}
+                <Link to="/employees">Add an active employee</Link> to see their
+                schedule here.
               </div>
-            ))}
-          </div>
-          {employees.length === 0 && (
-            <div className="calendar-lane" style={{ height: gridHeight }}>
-              {hourMarks.map((minute) => (
-                <div
-                  className="calendar-hour-line"
-                  key={minute}
-                  style={{
-                    top: (minute - gridStart) * pixelsPerMinute,
-                  }}
-                />
-              ))}
-              <p className="calendar-empty">
-                <Link
-                  to="/employees"
-                  style={{
-                    textDecoration: "underline",
-                    color: "var(--color-primary)",
-                    fontWeight: "600",
-                  }}
-                >
-                  Add
-                </Link>{" "}
-                an active employee to see their schedule here.
-              </p>
-            </div>
-          )}
-          {employees.map((employee) => {
-            const employeeAppointments = scheduleAppointments.filter(
-              (appointment) => appointment.employeeId === employee.id,
-            );
-            const intervals = workByEmployee[employee.id] ?? [];
-
-            return (
-              <div
-                className="calendar-lane"
-                key={employee.id}
-                style={{ height: gridHeight }}
-              >
-                {hourMarks.map((minute) => (
-                  <div
-                    className="calendar-hour-line"
-                    key={minute}
-                    style={{
-                      top: (minute - gridStart) * pixelsPerMinute,
-                    }}
-                  />
-                ))}
-
-                {intervals.map((interval, index) => {
-                  const start = minutesFromTime(interval.startTime);
-                  const end = minutesFromTime(interval.endTime);
-
+            </>
+          ) : (
+            employees.map((employee) => (
+              <div className="calendar-week-row" key={employee.id}>
+                <div className="calendar-employee-cell">
+                  <strong>
+                    {employee.firstName} {employee.lastName}
+                  </strong>
+                </div>
+                {weekDates.map((day) => {
+                  const schedule = workByEmployeeDate[
+                    `${employee.id}:${day}`
+                  ] ?? {
+                    intervals: [],
+                    timeOff: null,
+                  };
+                  const intervals = schedule.intervals;
+                  const dayAppointments = appointments.filter(
+                    (appointment) =>
+                      appointment.employeeId === employee.id &&
+                      dateInTimezoneForInstant(
+                        appointment.startAt,
+                        activeBusiness.timezone,
+                      ) === day,
+                  );
                   return (
                     <div
-                      className="calendar-work-window"
-                      key={`${employee.id}-work-${index}`}
-                      style={{
-                        top: (start - gridStart) * pixelsPerMinute,
-                        height: (end - start) * pixelsPerMinute,
-                      }}
-                    />
-                  );
-                })}
-
-                {employeeAppointments.map((appointment) => {
-                  const start = minutesInTimezone(
-                    appointment.startAt,
-                    activeBusiness.timezone,
-                  );
-                  const end = minutesInTimezone(
-                    appointment.endAt,
-                    activeBusiness.timezone,
-                  );
-
-                  return (
-                    <button
-                      type="button"
-                      className={`calendar-booking status-${appointment.status.toLowerCase()}`}
-                      key={appointment.id}
-                      title={`${appointment.serviceNameSnapshot} · ${appointment.customerName}`}
-                      onClick={() => openAppointment(appointment)}
-                      aria-label={`View ${appointment.serviceNameSnapshot} appointment for ${appointment.customerName}`}
-                      style={{
-                        top: (start - gridStart) * pixelsPerMinute,
-                        height: Math.max(34, (end - start) * pixelsPerMinute),
-                      }}
+                      className="calendar-week-cell"
+                      key={`${employee.id}:${day}`}
                     >
-                      <strong>{appointment.serviceNameSnapshot}</strong>
-                      <span>{appointment.customerName}</span>
-                      <small>
-                        {formatTime(
-                          appointment.startAt,
-                          activeBusiness.timezone,
+                      {schedule.timeOff && (
+                        <div className="calendar-time-off-label">
+                          <strong>Time off</strong>
+                          {schedule.timeOff !== "Time off" && (
+                            <span>{schedule.timeOff}</span>
+                          )}
+                        </div>
+                      )}
+                      {intervals.length > 0 && (
+                        <div className="calendar-working-label">
+                          {intervals
+                            .map(
+                              (interval) =>
+                                `${interval.startTime}–${interval.endTime}`,
+                            )
+                            .join(", ")}
+                        </div>
+                      )}
+                      {dayAppointments.map((appointment) => (
+                        <button
+                          type="button"
+                          className={`calendar-week-booking status-${appointment.status.toLowerCase()}`}
+                          key={appointment.id}
+                          onClick={() => openAppointment(appointment)}
+                          title={`${appointment.serviceNameSnapshot} · ${appointment.customerName}`}
+                        >
+                          <strong>
+                            {formatTime(
+                              appointment.startAt,
+                              activeBusiness.timezone,
+                            )}
+                          </strong>
+                          <span>{appointment.serviceNameSnapshot}</span>
+                          <small>{appointment.customerName}</small>
+                        </button>
+                      ))}
+                      {intervals.length === 0 &&
+                        !schedule.timeOff &&
+                        dayAppointments.length === 0 && (
+                          <span className="calendar-day-off">Day off</span>
                         )}
-                      </small>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
-            );
-          })}
+            ))
+          )}
+          {appointments.some((appointment) => !appointment.employeeId) && (
+            <div className="calendar-week-row calendar-unassigned-row">
+              <div className="calendar-employee-cell">
+                <strong>Unassigned requests</strong>
+              </div>
+              {weekDates.map((day) => (
+                <div className="calendar-week-cell" key={`unassigned:${day}`}>
+                  {appointments
+                    .filter(
+                      (appointment) =>
+                        !appointment.employeeId &&
+                        dateInTimezoneForInstant(
+                          appointment.startAt,
+                          activeBusiness.timezone,
+                        ) === day,
+                    )
+                    .map((appointment) => (
+                      <button
+                        type="button"
+                        className={`calendar-week-booking status-${appointment.status.toLowerCase()}`}
+                        key={appointment.id}
+                        onClick={() => openAppointment(appointment)}
+                        title={`${appointment.serviceNameSnapshot} · ${appointment.customerName}`}
+                      >
+                        <strong>
+                          {formatTime(
+                            appointment.startAt,
+                            activeBusiness.timezone,
+                          )}
+                        </strong>
+                        <span>{appointment.serviceNameSnapshot}</span>
+                        <small>{appointment.customerName}</small>
+                      </button>
+                    ))}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

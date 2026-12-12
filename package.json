@@ -13,5 +13,9 @@
     "dev:booking": "npm run dev --workspace=apps/booking",
     "build:dashboard": "npm run build --workspace=apps/dashboard",
     "build:booking": "npm run build --workspace=apps/booking"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.20",
+    "@neon/env": "^2.1.23"
   }
 }
